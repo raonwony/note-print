@@ -313,8 +313,15 @@
   /* ---------- 양식(밖에서 만든 노트 양식 그림) 배치 — 화면·집 인쇄·PDF가 같이 씀 ----------
      bg = { src, nw, nh, name, fit: contain(전체 맞춤)|cover(꽉 채우기)|stretch(가로·세로 각각), mg:{t,r,b,l}(여백 mm), dx, dy(이동 mm) }
      기본은 재단 크기(빼기 여백)에 맞추고, toBleed면 여백 0인 쪽을 도련 끝 기준으로 맞춰요. 넘친 부분은 여백 0인 쪽이면 도련까지 보여요. 결과는 잘라낸 값(cl…)이 붙은 사진 개체예요. */
-  NP.bgFit = (bg, W, H, bleed) => {
-    const M = bg.mg || {}, t = +M.t || 0, r = +M.r || 0, b = +M.b || 0, l = +M.l || 0, ext = !!bg.toBleed; // 도련까지 채우기: 여백 0인 쪽은 도련 끝을 기준으로 맞춤
+  // 양식의 바인더 구멍 쪽 여백: 구멍 가이드가 켜진 노트(노출제본 제외)면, 쪽마다 구멍이 있는 쪽(앞면=왼쪽, 뒷면=오른쪽)에
+  // 구멍 폭(가장자리 거리 + 구멍 반지름 + 추가 여유)만큼 양식 여백을 더해요. 양식에서 끌 수 있어요(holeOff).
+  NP.formHoleExtra = (doc, bg, side) => {
+    const hl = doc && doc.holes; if (!bg || bg.holeOff || !hl || !hl.on || doc.kind === 'bound') return null;
+    const strip = Math.max(0, (+hl.edge || 0) + (+hl.dia || 0) / 2 + (+hl.clearance || 0)); if (!strip) return null;
+    return side === 'right' ? { l: 0, r: strip } : { l: strip, r: 0 };
+  };
+  NP.bgFit = (bg, W, H, bleed, ex) => {
+    const M = bg.mg || {}, t = +M.t || 0, r = (+M.r || 0) + (ex ? ex.r : 0), b = +M.b || 0, l = (+M.l || 0) + (ex ? ex.l : 0), ext = !!bg.toBleed; // 도련까지 채우기: 여백 0인 쪽은 도련 끝을 기준으로 맞춤
     const fx0 = l > 0 || !ext ? l : -bleed, fy0 = t > 0 || !ext ? t : -bleed, fx1 = r > 0 || !ext ? W - r : W + bleed, fy1 = b > 0 || !ext ? H - b : H + bleed;
     const fw = fx1 - fx0, fh = fy1 - fy0;
     if (fw <= 0 || fh <= 0) return null;
@@ -324,9 +331,9 @@
     const clipBox = { x0: l > 0 ? l : -bleed, y0: t > 0 ? t : -bleed, x1: r > 0 ? W - r : W + bleed, y1: b > 0 ? H - b : H + bleed };
     return { x, y, w, h, clip: clipBox };
   };
-  NP.bgItem = (bg, W, H, bleed) => {
+  NP.bgItem = (bg, W, H, bleed, ex) => {
     if (!bg || !bg.src || !(bg.nw > 0 && bg.nh > 0)) return null;
-    const f = NP.bgFit(bg, W, H, bleed); if (!f) return null;
+    const f = NP.bgFit(bg, W, H, bleed, ex); if (!f) return null;
     const c = f.clip, vx0 = Math.max(f.x, c.x0), vy0 = Math.max(f.y, c.y0), vx1 = Math.min(f.x + f.w, c.x1), vy1 = Math.min(f.y + f.h, c.y1);
     if (vx1 - vx0 < 0.01 || vy1 - vy0 < 0.01) return null;
     return { type: 'image', id: -2, x: vx0, y: vy0, w: vx1 - vx0, h: vy1 - vy0, src: bg.src, nw: bg.nw, nh: bg.nh, name: bg.name || '양식',

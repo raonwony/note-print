@@ -177,7 +177,7 @@ function normalize(s) {
   };
   const gcolors = NP.GUIDE_COLORS.map(x => x[0]);
   const guides = arr => (Array.isArray(arr) ? arr : []).filter(g => g && (g.axis === 'x' || g.axis === 'y') && Number.isFinite(+g.pos)).map((g, i) => ({ id: String(g.id || 'g' + i + Math.random().toString(36).slice(2, 6)), axis: g.axis, pos: +g.pos, ...(gcolors.includes(g.color) ? { color: g.color } : {}), ...(g.lock ? { lock: true } : {}), ...(typeof g.gid === 'string' && g.gid ? { gid: g.gid } : {}) }));
-  const bgN = q => (q && typeof q.src === 'string' && q.src && +q.nw > 0 && +q.nh > 0 ? { src: q.src, nw: +q.nw, nh: +q.nh, name: String(q.name || '양식'), fit: ['contain', 'cover', 'stretch'].includes(q.fit) ? q.fit : 'contain', mg: { t: clamp(+(q.mg || {}).t || 0, 0, 100), r: clamp(+(q.mg || {}).r || 0, 0, 100), b: clamp(+(q.mg || {}).b || 0, 0, 100), l: clamp(+(q.mg || {}).l || 0, 0, 100) }, dx: clamp(+q.dx || 0, -200, 200), dy: clamp(+q.dy || 0, -200, 200), ...(q.toBleed ? { toBleed: true } : {}), ...(q.gray ? { gray: true } : {}) } : null);
+  const bgN = q => (q && typeof q.src === 'string' && q.src && +q.nw > 0 && +q.nh > 0 ? { src: q.src, nw: +q.nw, nh: +q.nh, name: String(q.name || '양식'), fit: ['contain', 'cover', 'stretch'].includes(q.fit) ? q.fit : 'contain', mg: { t: clamp(+(q.mg || {}).t || 0, 0, 100), r: clamp(+(q.mg || {}).r || 0, 0, 100), b: clamp(+(q.mg || {}).b || 0, 0, 100), l: clamp(+(q.mg || {}).l || 0, 0, 100) }, dx: clamp(+q.dx || 0, -200, 200), dy: clamp(+q.dy || 0, -200, 200), ...(q.toBleed ? { toBleed: true } : {}), ...(q.gray ? { gray: true } : {}), ...(q.holeOff ? { holeOff: true } : {}) } : null);
   const mids = new Set();
   for (const m of src.masters || []) {
     if (!m) continue;
@@ -524,16 +524,17 @@ function syncItemEl(el, it, pageNo, gs) {
   }
 }
 /* 양식(밖에서 만든 노트 양식 그림): 바탕의 양식 → 쪽의 양식 순서로 맨 아래에 깔림. 고르거나 옮길 수 없음 */
-function bgEls(list, bleed, pageNo) {
+function bgEls(list, bleed, pageNo, side) { // side: 구멍이 있는 쪽 (없으면 그 쪽 번호로 계산)
+  const hs = side || NP.holeSide(doc, Math.max(0, pageNo - 1));
   const out = [];
-  for (const bg of list) { const bi = NP.bgItem(bg, doc.page.w, doc.page.h, bleed); if (bi) { const el = makeItemEl(bi, false, pageNo, 5); el.classList.add('formbg'); out.push(el); } }
+  for (const bg of list) { const bi = NP.bgItem(bg, doc.page.w, doc.page.h, bleed, NP.formHoleExtra(doc, bg, hs)); if (bi) { const el = makeItemEl(bi, false, pageNo, 5); el.classList.add('formbg'); out.push(el); } }
   return out;
 }
 /* 한 쪽을 그대로 그린 요소 (썸네일·집 인쇄 미리보기용) */
 function buildPageDOM(page, pageNo, o = {}) {
   const m = masterById(page.master), gs = m ? m.grid.size : 5;
   const root = h('div', { class: 'pgv' });
-  root.append(...bgEls([m && m.bg, page.bg], o.bleed || 0, pageNo));
+  root.append(...bgEls([m && m.bg, page.bg], o.bleed || 0, pageNo, o.side));
   if (m && o.grid !== false) root.append(gridSVG(m, o.bleed || 0));
   if (m) for (const it of m.items) if (!it.hide) root.append(makeItemEl(it, false, pageNo, gs));
   for (const it of page.items) if (!it.hide) root.append(makeItemEl(it, false, pageNo, gs));
@@ -2307,7 +2308,8 @@ function renderSheets(full) {
     sheet.style.width = U(L.SW); sheet.style.height = U(L.SH - 0.4);
     for (const { page, blankOf, cell } of sheetCells) {
       const pgObj = page >= 0 ? doc.pages[page] : { master: doc.pages[blankOf].master, items: [], guides: [], num: { off: true } }; // 뒷면이 없으면 모눈만 있는 빈 쪽
-      const pg = h('div', { class: 'pg', style: `left:${U(cell.x)};top:${U(cell.y)};width:${U(doc.page.w)};height:${U(doc.page.h)}` }, buildPageDOM(pgObj, (page >= 0 ? page : blankOf + 1) + 1, { grid: po.bg }));
+      const bside = page >= 0 ? null : (doc.holes.side === 'left' || doc.holes.side === 'right' ? doc.holes.side : 'right'); // 빈 뒷면
+      const pg = h('div', { class: 'pg', style: `left:${U(cell.x)};top:${U(cell.y)};width:${U(doc.page.w)};height:${U(doc.page.h)}` }, buildPageDOM(pgObj, (page >= 0 ? page : blankOf + 1) + 1, { grid: po.bg, side: bside }));
       sheet.append(pg);
     }
     if (po.mode === 'sheet') sheet.append(cutLinesSVG(L, sheetCells.map(c => c.cell)));
@@ -2923,7 +2925,7 @@ function openFormDialog(files, editHolder) {
   const pageW0 = doc.page.w, pageH0 = doc.page.h;
   const st = editHolder
     ? { list: [{ name: editHolder.bg.name, info: { nw: editHolder.bg.nw, nh: editHolder.bg.nh }, url: null, src: editHolder.bg.src }], cur: 0, size: 'keep', w: pageW0, h: pageH0, autoOrient: false, where: 'here', ...JSON.parse(JSON.stringify(editHolder.bg)) }
-    : { list: files, cur: 0, size: 'keep', w: pageW0, h: pageH0, autoOrient: true, where: 'here', fit: 'contain', mg: { t: 0, r: 0, b: 0, l: 0 }, dx: 0, dy: 0, toBleed: false };
+    : { list: files, cur: 0, size: 'keep', w: pageW0, h: pageH0, autoOrient: true, where: 'here', fit: 'contain', mg: { t: 0, r: 0, b: 0, l: 0 }, dx: 0, dy: 0, toBleed: false, holeOff: false };
   if (editHolder) ensureImgUrl(editHolder.bg.src).then(u => { st.list[0].url = u; draw(); });
   const presets = [...PRESETS, ...lsGet(LS.sizes, []).map(c => ({ id: 'u:' + c.name, name: c.name + ' ★', w: c.w, h: c.h }))];
   const target = () => { // 가져온 뒤의 용지 크기
@@ -2934,13 +2936,14 @@ function openFormDialog(files, editHolder) {
     if (st.autoOrient && f0 && f0.info.nw !== f0.info.nh && (f0.info.nw > f0.info.nh) !== (w > hh)) [w, hh] = [hh, w];
     return { w, h: hh };
   };
-  const bgOf = f => ({ src: f.src || 'preview', nw: f.info.nw, nh: f.info.nh, name: f.name, fit: st.fit, mg: { ...st.mg }, dx: st.dx, dy: st.dy, ...(st.toBleed ? { toBleed: true } : {}) });
+  const bgOf = f => ({ src: f.src || 'preview', nw: f.info.nw, nh: f.info.nh, name: f.name, fit: st.fit, mg: { ...st.mg }, dx: st.dx, dy: st.dy, ...(st.toBleed ? { toBleed: true } : {}), ...(st.holeOff ? { holeOff: true } : {}) });
+  const holeUse = () => !!(doc.holes.on && doc.kind !== 'bound'), pvSide = () => NP.holeSide(doc, ui.pageIdx); // 미리보기는 지금 쪽 기준
   const modal = h('div', { class: 'modal', id: 'formModal' }), card = h('div', { class: 'card formcard' });
   modal.append(card);
   const close = () => modal.remove();
   modal.addEventListener('pointerdown', e => { if (e.target === modal) close(); });
   function preview() {
-    const T = target(), bl = doc.bleed, f = st.list[st.cur], bg = bgOf(f), fit = NP.bgFit(bg, T.w, T.h, bl), bi = NP.bgItem(bg, T.w, T.h, bl);
+    const T = target(), bl = doc.bleed, f = st.list[st.cur], bg = bgOf(f), ex = NP.formHoleExtra(doc, bg, pvSide()), fit = NP.bgFit(bg, T.w, T.h, bl, ex), bi = NP.bgItem(bg, T.w, T.h, bl, ex);
     const TW = T.w + 2 * bl, TH = T.h + 2 * bl, k = Math.min(300 / TW, 340 / TH), P = v => (v * k).toFixed(2) + 'px';
     const box = h('div', { class: 'fpv', style: `width:${P(TW)};height:${P(TH)}` });
     box.append(h('div', { class: 'fpv-bleed' }), h('div', { class: 'fpv-page', style: `left:${P(bl)};top:${P(bl)};width:${P(T.w)};height:${P(T.h)}` }));
@@ -2981,6 +2984,7 @@ function openFormDialog(files, editHolder) {
     const setMg = (k, v) => { st.mg[k] = clamp(v, 0, 100); draw(); };
     right.append(h('div', { class: 'numgrid' }, ...numField('위', st.mg.t, v => setMg('t', v)), ...numField('아래', st.mg.b, v => setMg('b', v)), ...numField('왼쪽', st.mg.l, v => setMg('l', v)), ...numField('오른쪽', st.mg.r, v => setMg('r', v))));
     right.append(h('div', { class: 'checks' }, h('label', {}, h('input', { type: 'checkbox', checked: st.toBleed, onchange: e => { st.toBleed = e.target.checked; draw(); } }), '도련까지 채우기 (여백 0인 쪽은 빗금 끝까지 — 인쇄소용)')));
+    if (holeUse()) right.append(h('div', { class: 'checks' }, h('label', { title: '앞면(오른쪽 페이지)은 왼쪽, 뒷면(왼쪽 페이지)은 오른쪽에 구멍 폭만큼 여백을 더해요' }, h('input', { type: 'checkbox', checked: !st.holeOff, onchange: e => { st.holeOff = !e.target.checked; draw(); } }), `바인더 구멍 쪽 여백 자동 (쪽마다 앞면=왼쪽·뒷면=오른쪽에 ${r2(doc.holes.edge + doc.holes.dia / 2 + (doc.holes.clearance || 0))}mm 더하기 · 미리보기는 지금 쪽 기준)`)));
     right.append(h('div', { class: 'sub2' }, '위치 조정 (mm)'));
     right.append(h('div', { class: 'numgrid' }, ...numField('가로 이동', st.dx, v => { st.dx = clamp(v, -200, 200); draw(); }), ...numField('세로 이동', st.dy, v => { st.dy = clamp(v, -200, 200); draw(); })));
     right.append(h('div', { class: 'btnrow' }, btn('가운데로', () => { st.dx = 0; st.dy = 0; draw(); })));
@@ -2998,8 +3002,8 @@ function openFormDialog(files, editHolder) {
     card.append(h('div', { class: 'card-foot' }, h('p', { class: 'muted small' }, '원본 그림은 화질 그대로 보관하고, 인쇄용 PDF를 만들 때 300dpi까지 인쇄용 색으로 바꿔 넣어요.'), btn(editHolder ? '적용' : '가져오기', apply, { class: 'primary big' })));
   }
   async function apply() {
-    const opt = { fit: st.fit, mg: { ...st.mg }, dx: st.dx, dy: st.dy, toBleed: st.toBleed };
-    const mk = f => { const o = { src: f.src, nw: f.info.nw, nh: f.info.nh, name: f.name, ...opt }; if (!o.toBleed) delete o.toBleed; if (editHolder && editHolder.bg.gray) o.gray = true; return o; };
+    const opt = { fit: st.fit, mg: { ...st.mg }, dx: st.dx, dy: st.dy, toBleed: st.toBleed, holeOff: st.holeOff };
+    const mk = f => { const o = { src: f.src, nw: f.info.nw, nh: f.info.nh, name: f.name, ...opt }; if (!o.toBleed) delete o.toBleed; if (!o.holeOff) delete o.holeOff; if (editHolder && editHolder.bg.gray) o.gray = true; return o; };
     if (editHolder) { mutate(() => { editHolder.bg = mk(st.list[0]); }); close(); renderBackdrop(); renderStrip(); renderPanels(); toast('양식 맞춤을 바꿨어요'); return; }
     const T = target(), pg = ui.editMaster ? null : curPage(), mm = ui.editMaster ? ctxMaster() : masterById(pg.master);
     if (st.where === 'master' && !mm) return toast('이 쪽은 바탕이 없어요 — “쪽”으로 넣어 주세요');
