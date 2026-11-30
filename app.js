@@ -2225,9 +2225,9 @@ if (!po.cut) po.cut = po.marks === false ? 'none' : 'line';
 const duplexOn = () => (po.duplex == null ? doc.kind === 'binder' : !!po.duplex); // 바인더 노트는 기본이 양면
 const printOpen = () => !$('#printModal').hidden;
 const PREVIEW_SHEETS = 6;
-// 집 인쇄(큰 용지에 모아 찍기): 노트 사이를 2mm 띄우고 그 한가운데에 자르는 선을 하나만 그어요(한 번만 자르면 돼요).
-// 각 쪽은 배경을 1mm씩 틈으로 넘쳐 찍어서, 양면 앞뒤가 1mm쯤 어긋나도 자른 가장자리에 흰 줄이 덜 보여요.
-const HOME_GAP = 2, HOME_BLEED = HOME_GAP / 2;
+// 집 인쇄(큰 용지에 모아 찍기): 노트는 설정한 크기 그대로 찍고, 노트 사이를 0.6mm 띄워 그 한가운데(노트 밖)에 자르는 선을 하나만 그어요.
+// 바깥 가장자리 선도 노트에서 0.3mm 밖에 그어서, 어느 선도 노트 안으로 들어오지 않아요(한 번씩만 자르면 돼요).
+const HOME_GAP = 0.6;
 
 function layoutCalc() {
   const { w, h: ph } = doc.page;
@@ -2280,9 +2280,9 @@ function planSheets(L) { // [{ side: '앞'|'뒤'|'', cells: [{ page(-1=빈 뒷�
 function cutLinesSVG(L, cells) { // 재단기용 점선: 노트와 노트 사이 틈의 한가운데에 한 줄, 바깥 가장자리는 노트 테두리에 한 줄
   const svg = svgEl('svg', { viewBox: `0 0 ${L.SW} ${L.SH}`, preserveAspectRatio: 'none', class: 'marks' });
   const { w, h: ph } = doc.page, e = 3, g = HOME_GAP;
-  const lines = (starts, size) => {
+  const lines = (starts, size) => { // 틈 한가운데, 바깥은 노트에서 틈의 절반만큼 밖
     const a = [...new Set(starts.map(r2))].sort((p, q) => p - q), out = new Set();
-    for (const s0 of a) { const end = r2(s0 + size), next = a.find(v => Math.abs(v - (end + g)) < 0.05); out.add(next != null ? r2(end + g / 2) : end); if (!a.some(v => Math.abs(v + size + g - s0) < 0.05)) out.add(s0); }
+    for (const s0 of a) { out.add(r2(s0 + size + g / 2)); out.add(r2(s0 - g / 2)); }
     return [...out];
   };
   let d = '';
@@ -2307,9 +2307,7 @@ function renderSheets(full) {
     sheet.style.width = U(L.SW); sheet.style.height = U(L.SH - 0.4);
     for (const { page, blankOf, cell } of sheetCells) {
       const pgObj = page >= 0 ? doc.pages[page] : { master: doc.pages[blankOf].master, items: [], guides: [], num: { off: true } }; // 뒷면이 없으면 모눈만 있는 빈 쪽
-      const bl = po.mode === 'sheet' ? HOME_BLEED : 0, inner = buildPageDOM(pgObj, (page >= 0 ? page : blankOf + 1) + 1, { grid: po.bg, bleed: bl });
-      if (bl) inner.style.cssText = `left:${U(bl)};top:${U(bl)};width:${U(doc.page.w)};height:${U(doc.page.h)};overflow:visible`;
-      const pg = h('div', { class: 'pg' + (bl ? ' bled' : ''), style: `left:${U(cell.x - bl)};top:${U(cell.y - bl)};width:${U(doc.page.w + 2 * bl)};height:${U(doc.page.h + 2 * bl)}` }, inner);
+      const pg = h('div', { class: 'pg', style: `left:${U(cell.x)};top:${U(cell.y)};width:${U(doc.page.w)};height:${U(doc.page.h)}` }, buildPageDOM(pgObj, (page >= 0 ? page : blankOf + 1) + 1, { grid: po.bg }));
       sheet.append(pg);
     }
     if (po.mode === 'sheet') sheet.append(cutLinesSVG(L, sheetCells.map(c => c.cell)));
@@ -2342,7 +2340,7 @@ function renderPrintOpts() {
     b.append(row('방향', h('select', { onchange: e => { po.orient = e.target.value; upd(); } }, [['auto', '자동 (많이 들어가는 쪽)'], ['portrait', '세로'], ['landscape', '가로']].map(([v, l]) => h('option', { value: v, selected: po.orient === v }, l)))));
     b.append(row('바깥 여백', stepper(po.margin, { min: 0, max: 30, step: 1 }, v => { po.margin = v; upd(); }), h('span', { class: 'unit' }, 'mm (프린터는 가장자리 3~5mm를 못 찍어요)')));
     b.append(row('한 면에', stepper(po.count, { min: 0, max: 99, step: 1 }, v => { po.count = Math.round(v); upd(); }), h('span', { class: 'unit' }, po.count ? '개만' : '(0 = 가득)')));
-    b.append(h('p', { class: 'hint' }, `자르는 선: 노트 사이를 ${HOME_GAP}mm 띄우고 그 한가운데에 점선을 한 줄만 그어요. 선을 따라 한 번씩만 자르면 돼요. 쪽마다 배경을 ${HOME_BLEED}mm씩 넘쳐 찍어서, 양면 앞뒤가 조금 어긋나도 가장자리에 흰 줄이 덜 보여요.`));
+    b.append(h('p', { class: 'hint' }, `자르는 선: 노트는 설정한 크기(${doc.page.w}×${doc.page.h}mm) 그대로 찍고, 노트 사이를 ${HOME_GAP}mm 띄워 그 한가운데(노트 밖)에 점선을 한 줄만 그어요. 선을 따라 한 번씩만 자르면 돼요.`));
   }
   b.append(h('div', { class: 'checks' }, h('label', {}, h('input', { type: 'checkbox', checked: po.bg, onchange: e => { po.bg = e.target.checked; upd(); } }), '바탕 모눈도 함께 찍기')));
 }
