@@ -177,7 +177,7 @@ function normalize(s) {
   };
   const gcolors = NP.GUIDE_COLORS.map(x => x[0]);
   const guides = arr => (Array.isArray(arr) ? arr : []).filter(g => g && (g.axis === 'x' || g.axis === 'y') && Number.isFinite(+g.pos)).map((g, i) => ({ id: String(g.id || 'g' + i + Math.random().toString(36).slice(2, 6)), axis: g.axis, pos: +g.pos, ...(gcolors.includes(g.color) ? { color: g.color } : {}), ...(g.lock ? { lock: true } : {}), ...(typeof g.gid === 'string' && g.gid ? { gid: g.gid } : {}) }));
-  const bgN = q => (q && typeof q.src === 'string' && q.src && +q.nw > 0 && +q.nh > 0 ? { src: q.src, nw: +q.nw, nh: +q.nh, name: String(q.name || '양식'), fit: ['contain', 'cover', 'stretch'].includes(q.fit) ? q.fit : 'contain', mg: { t: clamp(+(q.mg || {}).t || 0, 0, 100), r: clamp(+(q.mg || {}).r || 0, 0, 100), b: clamp(+(q.mg || {}).b || 0, 0, 100), l: clamp(+(q.mg || {}).l || 0, 0, 100) }, dx: clamp(+q.dx || 0, -200, 200), dy: clamp(+q.dy || 0, -200, 200), ...(q.toBleed ? { toBleed: true } : {}), ...(q.gray ? { gray: true } : {}), ...(q.holeOff ? { holeOff: true } : {}) } : null);
+  const bgN = q => (q && typeof q.src === 'string' && q.src && +q.nw > 0 && +q.nh > 0 ? { src: q.src, nw: +q.nw, nh: +q.nh, name: String(q.name || '배경 그림'), fit: ['contain', 'cover', 'stretch'].includes(q.fit) ? q.fit : 'contain', mg: { t: clamp(+(q.mg || {}).t || 0, 0, 100), r: clamp(+(q.mg || {}).r || 0, 0, 100), b: clamp(+(q.mg || {}).b || 0, 0, 100), l: clamp(+(q.mg || {}).l || 0, 0, 100) }, dx: clamp(+q.dx || 0, -200, 200), dy: clamp(+q.dy || 0, -200, 200), ...(q.toBleed ? { toBleed: true } : {}), ...(q.gray ? { gray: true } : {}), ...(q.holeOff ? { holeOff: true } : {}) } : null);
   const mids = new Set();
   for (const m of src.masters || []) {
     if (!m) continue;
@@ -2431,7 +2431,7 @@ function renderMy() {
     list.append(h('li', {},
       h('span', { class: 'nm' }, h('b', {}, n + (n === curName ? '  ← 지금 노트' : '')), h('span', { class: 'muted small' }, `${st.page.w}×${st.page.h}mm · ${st.pages.length}쪽 · ${new Date(s.t).toLocaleDateString('ko-KR')}`)),
       btn('불러오기', () => { loadDoc(s.state); setCurName(n); closeModal('#myModal'); toast(`“${n}”을(를) 불러왔어요`); }),
-      btn('뒤에 붙이기', () => { endEdit(true); appendDocs([{ name: n, state: s.state }]); closeModal('#myModal'); }, { title: '이 노트의 쪽들을 지금 노트 맨 뒤에 이어 붙여요' }),
+      btn('양식으로 뒤에 붙이기', () => { endEdit(true); appendDocs([{ name: n, state: s.state }]); closeModal('#myModal'); }, { title: '이 노트의 쪽들을 지금 노트 맨 뒤에 이어 붙여요' }),
       btn('지우기', () => { if (!confirm(`“${n}”을(를) 지울까요?`)) return; delete saved[n]; lsSet(LS.saved, saved); renderMy(); })));
   }
 }
@@ -2498,13 +2498,39 @@ $('#importFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try { loadDoc(await readNoteFile(f)); setNameHint(f.name.replace(/\.json$/i, '')); closeModal('#myModal'); toast('파일에서 불러왔어요'); } catch (err) { toast('이 파일은 읽을 수 없어요'); }
 };
+// 바인더 구멍 쪽으로 디자인 맞추기: 쪽마다 디자인 전체를 한 덩어리로 구멍 반대쪽으로 밀어서
+// 구멍 쪽에 (구멍 폭 + 2mm) 여백을 만들어요. 자리가 모자라면 비율 그대로 조금 줄여요. 쪽 전체를 덮는 배경(폭 90% 이상)은 그대로 둬요.
+const HOLE_FIT_EXTRA = 2;
+function holeFitPage(i) {
+  const hl = doc.holes; if (!hl.on || doc.kind === 'bound') return false;
+  const W = doc.page.w, sf = NP.safeOf(doc), Mh = r2((+hl.edge || 0) + (+hl.dia || 0) / 2 + (+hl.clearance || 0) + HOLE_FIT_EXTRA), side = NP.holeSide(doc, i), pg = doc.pages[i];
+  const list = pg.items.filter(it => layoutBox(it).w < W * 0.9); if (!list.length) return false;
+  const B = unionBox(list.map(layoutBox)), lo = side === 'left' ? Mh : sf.l, hi = side === 'left' ? W - sf.r : W - Mh;
+  if (B.x >= lo - 0.01 && B.x + B.w <= hi + 0.01) return false;
+  if (B.w <= hi - lo) {
+    const dx = r2(B.x < lo ? lo - B.x : hi - (B.x + B.w));
+    for (const it of list) moveItem(it, dx, 0);
+    for (const g of pg.guides) if (g.axis === 'x') g.pos = r2(g.pos + dx);
+  } else {
+    const k = (hi - lo) / B.w, cy = B.y + B.h / 2, ox = lo - B.x * k, oy = cy - cy * k;
+    for (const it of list) { if (it.type === 'text') it._h = layoutTextHeight(it); NP.mapItem(it, k, k, ox, oy); }
+    for (const g of pg.guides) g.pos = r2(g.axis === 'x' ? g.pos * k + ox : g.pos * k + oy);
+  }
+  return true;
+}
+function holeFitAll() {
+  if (!doc.holes.on || doc.kind === 'bound') return toast('링 구멍 가이드가 켜진 바인더 노트에서만 쓸 수 있어요');
+  endEdit(true); let n = 0;
+  mutate(() => { doc.pages.forEach((_, i) => { if (holeFitPage(i)) n++; }); });
+  renderAll(); toast(n ? `${n}쪽의 디자인을 구멍 반대쪽으로 맞췄어요 (되돌리기 가능)` : '모든 쪽이 이미 구멍을 피해 있어요');
+}
 // 다른 노트의 쪽들을 지금 노트 맨 뒤에 이어 붙여요 (A 양식 + B 양식 …). 바탕·내 색도 같이 가져오고, 번호가 겹치지 않게 새로 매겨요
 function appendDocs(list) { // list: [{ name, state }]
-  let pagesAdded = 0; const diffSize = [];
+  let pagesAdded = 0, fitted = 0; const diffSize = [], added = [];
   mutate(() => {
     for (const { name, state } of list) {
       const src = normalize(state);
-      if (Math.abs(src.page.w - doc.page.w) > 0.05 || Math.abs(src.page.h - doc.page.h) > 0.05) diffSize.push(`${name}(${src.page.w}×${src.page.h})`);
+      if (Math.abs(src.page.w - doc.page.w) > 0.05 || Math.abs(src.page.h - doc.page.h) > 0.05) { diffSize.push(`${name}(${src.page.w}×${src.page.h})`); resizeDoc(src, doc.page.w, doc.page.h, 'fit'); } // 지금 노트 종이 크기에 비율 그대로 맞춰요
       for (const c of src.colors) if (!doc.colors.some(x => x.id === c.id)) doc.colors.push(JSON.parse(JSON.stringify(c)));
       let nid = nextItemId();
       const gmap = new Map(), reId = items => { for (const it of items) { it.id = nid++; if (it.gid) { if (!gmap.has(it.gid)) gmap.set(it.gid, newUid('G')); it.gid = gmap.get(it.gid); } } };
@@ -2519,14 +2545,16 @@ function appendDocs(list) { // list: [{ name, state }]
       for (const [k, p] of src.pages.entries()) {
         const np = { ...p, id: newId('p', doc.pages), master: mmap.get(p.master) || p.master };
         if (k === 0) np.sec = true; // 이어 붙인 노트의 첫 쪽 = 새 섹션 시작 (뒷면에 걸리면 인쇄 때 빈 쪽 자동)
-        reId(np.items); doc.pages.push(np); pagesAdded++;
+        reId(np.items); doc.pages.push(np); added.push(np); pagesAdded++;
       }
     }
+    for (const np of added) if (holeFitPage(doc.pages.indexOf(np))) fitted++; // 바인더 구멍 쪽 여백 (앞면=왼쪽, 뒷면=오른쪽)
   });
   renderAll(); save();
-  toast(`${list.length}개 노트에서 ${pagesAdded}쪽을 맨 뒤에 이어 붙였어요` + (diffSize.length ? ` — 크기가 다른 노트: ${diffSize.join(', ')} (개체 위치는 그대로라 밖으로 나갈 수 있어요)` : ''));
+  toast(`양식 ${list.length}개에서 ${pagesAdded}쪽을 맨 뒤에 붙였어요` + (diffSize.length ? ` · 종이 크기가 달라서 ${doc.page.w}×${doc.page.h}mm에 비율 그대로 맞췄어요: ${diffSize.join(', ')}` : '') + (fitted ? ` · ${fitted}쪽은 바인더 구멍을 피해 옮겼어요` : ''));
 }
 $('#appendBtn').onclick = () => $('#appendFile').click();
+$('#formJsonBtn').onclick = () => $('#appendFile').click();
 $('#appendFile').onchange = async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
   const list = [];
@@ -2632,6 +2660,7 @@ function renderHoleBox() {
   b.append(h('div', { class: 'holegaps' }, hl.gaps.map((g, i) => h('input', { type: 'number', step: 0.5, min: 3, max: 120, value: g, 'aria-label': `${i + 1}번째 간격`, onchange: e => { const v = clamp(+e.target.value || 19, 3, 120); change(q=>{q.gaps[i]=v;q.preset='custom';}); } })),
     btn('＋ 구멍', () => change(q=>{if(q.gaps.length<19){q.gaps.push(19);q.preset='custom';}}),{disabled:hl.gaps.length>=19}), btn('－ 구멍', () => change(q=>{if(q.gaps.length>1){q.gaps.pop();q.preset='custom';}} , '바인더 구멍 수 변경 및 자동 조정'),{disabled:hl.gaps.length<=1})));
   const area=NP.designArea(doc,ui.pageIdx); b.append(h('p',{class:'hint'+(!area.valid?' warnhint':'')},area.valid?`계산된 디자인 영역 ${r2(area.w)} × ${r2(area.h)}mm · 구멍 여유 폭 ${r2(area.holeStrip)}mm`:`설정 확인 필요: ${area.reason}`));
+  b.append(h('div', { class: 'btnrow' }, btn('구멍 쪽으로 디자인 맞추기 (모든 쪽)', holeFitAll, { title: '쪽마다 디자인 전체를 한 덩어리로 구멍 반대쪽으로 밀어서, 구멍 쪽에 구멍 폭 + 2mm 여백을 만들어요. 앞면=왼쪽 구멍, 뒷면=오른쪽 구멍. 자리가 모자라면 비율 그대로 조금 줄여요.' })));
   b.append(h('p', { class: 'hint' + (hl.est ? ' warnc' : '') }, (hl.est ? '※ 바이블·A6·M5 기본값은 추정값입니다. 실제 바인더 규격을 확인해 주세요. ' : '※ A5 6공·20공은 CARL GP 계열의 제조사 규격값을 사용합니다. 바인더 제조사별 차이는 확인해 주세요. ') + '구멍 안내선은 화면 전용이며 인쇄되지 않아요.'));
 }
 
@@ -2912,13 +2941,13 @@ function formTargets() { // 지금 화면의 양식 자리: [이름, 담는 곳]
   return out;
 }
 function formSection(b) {
-  b.append(h('div', { class: 'sub2' }, '양식 (밖에서 만든 노트 양식 그림)'));
+  b.append(h('div', { class: 'sub2' }, '배경 그림 (PNG·JPG·SVG·PDF — 고칠 수 없는 그림을 맨 아래에 깔기)'));
   for (const [label, holder] of formTargets()) {
     if (!holder.bg) continue;
     b.append(row(label, h('span', { class: 'muted small' }, `${holder.bg.name} · ${FORM_FITS.find(f => f[0] === holder.bg.fit)[1]}`)));
-    b.append(h('div', { class: 'btnrow' }, btn('맞춤·여백 바꾸기', () => openFormDialog(null, holder)), btn('양식 빼기', () => { mutate(() => { delete holder.bg; }); renderBackdrop(); renderStrip(); renderPanels(); toast('양식을 뺐어요'); })));
+    b.append(h('div', { class: 'btnrow' }, btn('맞춤·여백 바꾸기', () => openFormDialog(null, holder)), btn('배경 그림 빼기', () => { mutate(() => { delete holder.bg; }); renderBackdrop(); renderStrip(); renderPanels(); toast('배경 그림을 뺐어요'); })));
   }
-  b.append(h('div', { class: 'btnrow' }, btn('📄 양식 가져오기…', () => $('#formFile').click())));
+  b.append(h('div', { class: 'btnrow' }, btn('🖼 배경 그림 가져오기…', () => $('#formFile').click())));
 }
 function openFormDialog(files, editHolder) {
   endEdit();
@@ -2962,7 +2991,7 @@ function openFormDialog(files, editHolder) {
   }
   function draw() {
     card.textContent = '';
-    card.append(h('div', { class: 'card-head' }, h('h2', {}, editHolder ? '양식 맞춤 바꾸기' : `양식 가져오기 (${st.list.length}장)`), btn('닫기 ✕', close, { class: 'ghost' })));
+    card.append(h('div', { class: 'card-head' }, h('h2', {}, editHolder ? '배경 그림 맞춤 바꾸기' : `배경 그림 가져오기 (${st.list.length}장)`), btn('닫기 ✕', close, { class: 'ghost' })));
     const body = h('div', { class: 'formbody' }), left = h('div', { class: 'fleft' }), right = h('div', { class: 'fright' });
     body.append(left, right); card.append(body);
     left.append(preview());
@@ -2993,18 +3022,18 @@ function openFormDialog(files, editHolder) {
       const n = st.list.length;
       const opts = [['here', n > 1 ? `${ui.editMaster ? '1' : ui.pageIdx + 1}쪽부터 차례로 (모자라면 쪽 추가)` : `지금 쪽(${ui.editMaster ? '바탕' : ui.pageIdx + 1 + '쪽'})에`], ['new', `새 쪽 ${n}개를 만들어서`], ['master', '바탕에 (그 바탕을 쓰는 모든 쪽에 똑같이)']];
       right.append(h('div', { class: 'fitlist' }, opts.map(([v, l]) => h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'fwhere', checked: st.where === v, onchange: () => { st.where = v; draw(); } }), l))));
-      if (st.where === 'master' && n > 1) right.append(h('p', { class: 'hint warnhint' }, '바탕에는 양식 한 장만 깔 수 있어요 — 지금 보고 있는 그림 한 장만 들어가요.'));
+      if (st.where === 'master' && n > 1) right.append(h('p', { class: 'hint warnhint' }, '바탕에는 배경 그림 한 장만 깔 수 있어요 — 지금 보고 있는 그림 한 장만 들어가요.'));
       const pg = ui.editMaster ? null : curPage(), mm = ui.editMaster ? ctxMaster() : masterById(pg.master);
       if (st.where === 'master' && !mm) right.append(h('p', { class: 'hint warnhint' }, '이 쪽은 바탕이 “없음”이라 바탕에 넣을 수 없어요. “쪽”으로 넣어 주세요.'));
-      if (st.where === 'here' && pg && pg.bg) right.append(h('p', { class: 'hint' }, '이 쪽에 이미 있는 양식은 새 양식으로 바뀌어요.'));
+      if (st.where === 'here' && pg && pg.bg) right.append(h('p', { class: 'hint' }, '이 쪽에 이미 있는 배경 그림은 새 그림으로 바뀌어요.'));
     }
-    right.append(h('p', { class: 'hint' }, '양식은 맨 아래에 깔려서 고르거나 움직여지지 않아요. 그 위에 글자·선·표를 마음껏 올리세요. 나중에 “문서·쪽 → 바탕”에서 맞춤을 바꾸거나 뺄 수 있어요.'));
+    right.append(h('p', { class: 'hint' }, '배경 그림은 맨 아래에 깔려서 고르거나 움직여지지 않아요. 그 위에 글자·선·표를 마음껏 올리세요. 나중에 “문서·쪽 → 바탕”에서 맞춤을 바꾸거나 뺄 수 있어요.'));
     card.append(h('div', { class: 'card-foot' }, h('p', { class: 'muted small' }, '원본 그림은 화질 그대로 보관하고, 인쇄용 PDF를 만들 때 300dpi까지 인쇄용 색으로 바꿔 넣어요.'), btn(editHolder ? '적용' : '가져오기', apply, { class: 'primary big' })));
   }
   async function apply() {
     const opt = { fit: st.fit, mg: { ...st.mg }, dx: st.dx, dy: st.dy, toBleed: st.toBleed, holeOff: st.holeOff };
     const mk = f => { const o = { src: f.src, nw: f.info.nw, nh: f.info.nh, name: f.name, ...opt }; if (!o.toBleed) delete o.toBleed; if (!o.holeOff) delete o.holeOff; if (editHolder && editHolder.bg.gray) o.gray = true; return o; };
-    if (editHolder) { mutate(() => { editHolder.bg = mk(st.list[0]); }); close(); renderBackdrop(); renderStrip(); renderPanels(); toast('양식 맞춤을 바꿨어요'); return; }
+    if (editHolder) { mutate(() => { editHolder.bg = mk(st.list[0]); }); close(); renderBackdrop(); renderStrip(); renderPanels(); toast('배경 그림 맞춤을 바꿨어요'); return; }
     const T = target(), pg = ui.editMaster ? null : curPage(), mm = ui.editMaster ? ctxMaster() : masterById(pg.master);
     if (st.where === 'master' && !mm) return toast('이 쪽은 바탕이 없어요 — “쪽”으로 넣어 주세요');
     const use = st.where === 'master' ? [st.list[st.cur]] : st.list;
@@ -3030,14 +3059,14 @@ function openFormDialog(files, editHolder) {
     for (const f of st.list) if (f.url) URL.revokeObjectURL(f.url);
     if (!ui.editMaster) gotoPage(goto); else renderStage();
     renderAll();
-    toast(st.where === 'master' ? '바탕에 양식을 깔았어요' : `양식 ${use.length}장을 넣었어요`);
+    toast(st.where === 'master' ? '바탕에 배경 그림을 깔았어요' : `배경 그림 ${use.length}장을 넣었어요`);
   }
   draw();
   document.body.append(modal);
 }
 async function importFormFiles(files) {
   const ok = files.filter(isFormFile);
-  if (ok.length < files.length) toast('양식은 PNG·JPG·SVG·PDF만 가져올 수 있어요 (나머지는 빼고 진행)');
+  if (ok.length < files.length) toast('배경 그림은 PNG·JPG·SVG·PDF만 가져올 수 있어요 (나머지는 빼고 진행)');
   if (!ok.length) return;
   const list = [];
   for (const file of ok) {
@@ -3054,7 +3083,7 @@ function askDropKind(files) { // 화면에 그림을 끌어다 놓았을 때: �
     h('div', { class: 'card-head' }, h('h2', {}, `그림 ${files.length}장을 어떻게 넣을까요?`), btn('닫기 ✕', close, { class: 'ghost' })),
     h('div', { class: 'dropchoice' },
       btn('🖼 그림으로 넣기\n(노트 위에 올려서 옮기고 크기 조절)', () => { close(); imgReplaceId = null; importImageFiles(files); }),
-      btn('📄 양식으로 가져오기\n(노트 양식 — 용지에 맞춰 맨 아래에 깔기)', () => { close(); importFormFiles(files); }, { class: 'primary' }))));
+      btn('🖼 배경 그림으로 가져오기\n(용지에 맞춰 맨 아래에 깔기)', () => { close(); importFormFiles(files); }, { class: 'primary' }))));
   modal.addEventListener('pointerdown', e => { if (e.target === modal) close(); });
   document.body.append(modal);
 }
