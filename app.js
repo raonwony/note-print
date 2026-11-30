@@ -2501,28 +2501,57 @@ $('#importFile').onchange = async e => {
 // 바인더 구멍 쪽으로 디자인 맞추기: 쪽마다 디자인 전체를 한 덩어리로 구멍 반대쪽으로 밀어서
 // 구멍 쪽에 (구멍 폭 + 2mm) 여백을 만들어요. 자리가 모자라면 비율 그대로 조금 줄여요. 쪽 전체를 덮는 배경(폭 90% 이상)은 그대로 둬요.
 const HOLE_FIT_EXTRA = 2;
-function holeFitPage(i) {
-  const hl = doc.holes; if (!hl.on || doc.kind === 'bound') return false;
-  const W = doc.page.w, sf = NP.safeOf(doc), Mh = r2((+hl.edge || 0) + (+hl.dia || 0) / 2 + (+hl.clearance || 0) + HOLE_FIT_EXTRA), side = NP.holeSide(doc, i), pg = doc.pages[i];
-  const list = pg.items.filter(it => layoutBox(it).w < W * 0.9); if (!list.length) return false;
-  const B = unionBox(list.map(layoutBox)), lo = side === 'left' ? Mh : sf.l, hi = side === 'left' ? W - sf.r : W - Mh;
+const holeRange = side => { // 구멍을 피한 가로 범위 [lo, hi]
+  const hl = doc.holes, W = doc.page.w, sf = NP.safeOf(doc), Mh = r2((+hl.edge || 0) + (+hl.dia || 0) / 2 + (+hl.clearance || 0) + HOLE_FIT_EXTRA);
+  return side === 'left' ? [Mh, W - sf.r] : [sf.l, W - Mh];
+};
+function holeFitHolder(q, side) { // 쪽이나 바탕의 개체를 한 덩어리로 (배경처럼 폭 90% 이상인 것은 그대로)
+  const W = doc.page.w, list = q.items.filter(it => layoutBox(it).w < W * 0.9); if (!list.length) return false;
+  const B = unionBox(list.map(layoutBox)), [lo, hi] = holeRange(side);
   if (B.x >= lo - 0.01 && B.x + B.w <= hi + 0.01) return false;
   if (B.w <= hi - lo) {
     const dx = r2(B.x < lo ? lo - B.x : hi - (B.x + B.w));
     for (const it of list) moveItem(it, dx, 0);
-    for (const g of pg.guides) if (g.axis === 'x') g.pos = r2(g.pos + dx);
+    for (const g of q.guides) if (g.axis === 'x') g.pos = r2(g.pos + dx);
   } else {
     const k = (hi - lo) / B.w, cy = B.y + B.h / 2, ox = lo - B.x * k, oy = cy - cy * k;
     for (const it of list) { if (it.type === 'text') it._h = layoutTextHeight(it); NP.mapItem(it, k, k, ox, oy); }
-    for (const g of pg.guides) g.pos = r2(g.axis === 'x' ? g.pos * k + ox : g.pos * k + oy);
+    for (const g of q.guides) g.pos = r2(g.axis === 'x' ? g.pos * k + ox : g.pos * k + oy);
   }
   return true;
 }
+function holeFitGrid(m, side) { // 바탕 모눈의 범위(안쪽 여백)를 구멍 반대쪽으로: 들어가면 옮기고, 넓으면 구멍 쪽만 비워요
+  const g = m.grid; if (!g || g.type === 'none') return false;
+  const W = doc.page.w, I = { l: 0, t: 0, r: 0, b: 0, ...(g.inset || {}) }, [lo, hi] = holeRange(side), x0 = I.l, x1 = W - I.r;
+  if (x0 >= lo - 0.01 && x1 <= hi + 0.01) return false;
+  if (x1 - x0 <= hi - lo) { const dx = x0 < lo ? lo - x0 : hi - x1; I.l = r2(x0 + dx); I.r = r2(W - x1 - dx); }
+  else if (side === 'left') I.l = r2(Math.max(I.l, lo)); else I.r = r2(Math.max(I.r, W - hi));
+  I.l = clamp(I.l, 0, 60); I.r = clamp(I.r, 0, 60); g.inset = I; return true;
+}
+function holeFitMasters(ids) { // 바탕(모눈·바탕 개체)도 맞춰요. 앞면·뒷면에 같이 쓰는 바탕은 뒷면용 복사본을 만들어 뒷면 쪽에 연결해요
+  let n = 0;
+  for (const m of doc.masters.filter(x => !ids || ids.has(x.id))) {
+    const pages = doc.pages.map((p, i) => [p, i]).filter(([p]) => p.master === m.id); if (!pages.length) continue;
+    const sides = new Set(pages.map(([, i]) => NP.holeSide(doc, i)));
+    if (sides.size === 1) { const sd = [...sides][0], a = holeFitGrid(m, sd), b = holeFitHolder(m, sd); if (a || b) n++; continue; }
+    const back = JSON.parse(JSON.stringify(m)), test = JSON.parse(JSON.stringify(m));
+    const need = holeFitGrid(test, 'left') || holeFitHolder(test, 'left') || holeFitGrid(back, 'right') || holeFitHolder(back, 'right');
+    if (!need) continue;
+    const back2 = JSON.parse(JSON.stringify(m)); back2.id = newId('m', doc.masters); back2.name = m.name + ' (뒷면)';
+    let nid = nextItemId(); for (const it of back2.items) it.id = nid++;
+    for (const g of back2.guides) g.id = newUid('g');
+    doc.masters.push(back2);
+    for (const [p, i] of pages) if (NP.holeSide(doc, i) === 'right') p.master = back2.id;
+    holeFitGrid(m, 'left'); holeFitHolder(m, 'left'); holeFitGrid(back2, 'right'); holeFitHolder(back2, 'right'); n++;
+  }
+  return n;
+}
+function holeFitPage(i) { const hl = doc.holes; if (!hl.on || doc.kind === 'bound') return false; return holeFitHolder(doc.pages[i], NP.holeSide(doc, i)); }
 function holeFitAll() {
   if (!doc.holes.on || doc.kind === 'bound') return toast('링 구멍 가이드가 켜진 바인더 노트에서만 쓸 수 있어요');
-  endEdit(true); let n = 0;
-  mutate(() => { doc.pages.forEach((_, i) => { if (holeFitPage(i)) n++; }); });
-  renderAll(); toast(n ? `${n}쪽의 디자인을 구멍 반대쪽으로 맞췄어요 (되돌리기 가능)` : '모든 쪽이 이미 구멍을 피해 있어요');
+  endEdit(true); let n = 0, nm = 0;
+  mutate(() => { doc.pages.forEach((_, i) => { if (holeFitPage(i)) n++; }); nm = holeFitMasters(); });
+  renderAll(); toast(n || nm ? `구멍 반대쪽으로 맞췄어요 — 쪽 ${n}개 · 바탕(모눈 포함) ${nm}개 (되돌리기 가능)` : '모든 쪽과 바탕이 이미 구멍을 피해 있어요');
 }
 // 다른 노트의 쪽들을 지금 노트 맨 뒤에 이어 붙여요 (A 양식 + B 양식 …). 바탕·내 색도 같이 가져오고, 번호가 겹치지 않게 새로 매겨요
 function appendDocs(list) { // list: [{ name, state }]
@@ -2549,6 +2578,7 @@ function appendDocs(list) { // list: [{ name, state }]
       }
     }
     for (const np of added) if (holeFitPage(doc.pages.indexOf(np))) fitted++; // 바인더 구멍 쪽 여백 (앞면=왼쪽, 뒷면=오른쪽)
+    if (doc.holes.on && doc.kind !== 'bound' && added.length) fitted += holeFitMasters(new Set(added.map(p => p.master))); // 바탕 모눈도 같이
   });
   renderAll(); save();
   toast(`양식 ${list.length}개에서 ${pagesAdded}쪽을 맨 뒤에 붙였어요` + (diffSize.length ? ` · 종이 크기가 달라서 ${doc.page.w}×${doc.page.h}mm에 비율 그대로 맞췄어요: ${diffSize.join(', ')}` : '') + (fitted ? ` · ${fitted}쪽은 바인더 구멍을 피해 옮겼어요` : ''));
@@ -2660,7 +2690,7 @@ function renderHoleBox() {
   b.append(h('div', { class: 'holegaps' }, hl.gaps.map((g, i) => h('input', { type: 'number', step: 0.5, min: 3, max: 120, value: g, 'aria-label': `${i + 1}번째 간격`, onchange: e => { const v = clamp(+e.target.value || 19, 3, 120); change(q=>{q.gaps[i]=v;q.preset='custom';}); } })),
     btn('＋ 구멍', () => change(q=>{if(q.gaps.length<19){q.gaps.push(19);q.preset='custom';}}),{disabled:hl.gaps.length>=19}), btn('－ 구멍', () => change(q=>{if(q.gaps.length>1){q.gaps.pop();q.preset='custom';}} , '바인더 구멍 수 변경 및 자동 조정'),{disabled:hl.gaps.length<=1})));
   const area=NP.designArea(doc,ui.pageIdx); b.append(h('p',{class:'hint'+(!area.valid?' warnhint':'')},area.valid?`계산된 디자인 영역 ${r2(area.w)} × ${r2(area.h)}mm · 구멍 여유 폭 ${r2(area.holeStrip)}mm`:`설정 확인 필요: ${area.reason}`));
-  b.append(h('div', { class: 'btnrow' }, btn('구멍 쪽으로 디자인 맞추기 (모든 쪽)', holeFitAll, { title: '쪽마다 디자인 전체를 한 덩어리로 구멍 반대쪽으로 밀어서, 구멍 쪽에 구멍 폭 + 2mm 여백을 만들어요. 앞면=왼쪽 구멍, 뒷면=오른쪽 구멍. 자리가 모자라면 비율 그대로 조금 줄여요.' })));
+  b.append(h('div', { class: 'btnrow' }, btn('구멍 쪽으로 디자인 맞추기 (모든 쪽·모눈 포함)', holeFitAll, { title: '쪽마다 디자인 전체와 바탕(모눈·바탕 개체)을 구멍 반대쪽으로 밀어서, 구멍 쪽에 구멍 폭 + 2mm 여백을 만들어요. 앞면=왼쪽 구멍, 뒷면=오른쪽 구멍. 앞·뒷면에 같이 쓰는 바탕은 뒷면용 복사본을 만들어요. 자리가 모자라면 비율 그대로 조금 줄여요.' })));
   b.append(h('p', { class: 'hint' + (hl.est ? ' warnc' : '') }, (hl.est ? '※ 바이블·A6·M5 기본값은 추정값입니다. 실제 바인더 규격을 확인해 주세요. ' : '※ A5 6공·20공은 CARL GP 계열의 제조사 규격값을 사용합니다. 바인더 제조사별 차이는 확인해 주세요. ') + '구멍 안내선은 화면 전용이며 인쇄되지 않아요.'));
 }
 
