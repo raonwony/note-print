@@ -18,15 +18,17 @@
 <body>
 <div id="app">
   <header class="top">
-    <div class="brand"><h1>노트 인쇄</h1><span class="ver" title="화면 버전: 이 번호가 안 바뀌면 예전 화면이에요">v35</span><span id="saveState" class="savestate" aria-live="polite"></span></div>
+    <div class="brand"><h1>노트 인쇄</h1><span class="ver" title="화면 버전: 이 번호가 안 바뀌면 예전 화면이에요">v36</span><span id="saveState" class="savestate" aria-live="polite"></span></div>
     <div class="top-btns">
       <button id="undoBtn" type="button" title="방금 한 일 취소 (Cmd+Z)">↶ 되돌리기</button>
       <button id="redoBtn" type="button" title="다시 하기 (Shift+Cmd+Z)">다시 ↷</button>
-      <button id="saveBtn" type="button" title="내 노트에 저장 (Cmd+S)">💾 저장</button>
+      <button id="saveBtn" type="button" title="컴퓨터에 파일로 저장 (Cmd+S)">💾 저장</button>
       <div class="menu">
         <button type="button" class="menubtn" aria-haspopup="true">파일 ▾</button>
         <div class="menupop" hidden>
           <button id="fileNewBtn" type="button">새 파일</button>
+          <button id="fileOpenBtn" type="button">열기… (Cmd+O)</button>
+          <button id="fileSaveAsBtn" type="button">다른 이름으로 저장… (Shift+Cmd+S)</button>
           <button id="myBtn" type="button">내 노트 (불러오기·저장·내보내기)</button>
           <button id="newBtn" type="button">이 쪽 비우기</button>
         </div>

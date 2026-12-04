@@ -254,7 +254,7 @@ function writeNow() { // 지금 바로 이 브라우저에 저장
 function save() { clearTimeout(saveT); saveT = setTimeout(writeNow, 250); scheduleStrip(); }
 /* ---- 닫기 전 저장·확인 ---- */
 let lastBackup = '';
-const markBackup = () => { lastBackup = JSON.stringify(doc); }; // “내 노트 저장”이나 “파일로 내보내기”를 한 시점의 모습
+const markBackup = () => { lastBackup = JSON.stringify(doc); }; // 파일 저장·“내 노트 저장”·“파일로 내보내기”를 한 시점의 모습
 const hasContent = () => doc.pages.length > 1 || doc.pages.some(p => p.items.length) || doc.masters.some(m => m.items.length);
 const confirmCloseOn = () => lsGet('noteprint.confirmClose', true) !== false;
 function flushBeforeLeave() { endEdit(true); writeNow(); }
@@ -1498,7 +1498,8 @@ document.addEventListener('keydown', e => {
   const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (e.code === 'Space' && !typing && editingId == null) { spaceDown = true; scroller.style.cursor = 'grab'; if (!$('#printModal').hidden) return; e.preventDefault(); return; }
-  if (mod && k === 's' && !e.shiftKey) { e.preventDefault(); quickSave(); return; } // 저장은 글자를 고치는 중에도 돼요
+  if (mod && k === 's') { e.preventDefault(); if (e.shiftKey) fileSaveAs(); else quickSave(); return; }
+  if (mod && k === 'o' && !e.shiftKey) { e.preventDefault(); fileOpen(); return; } // 저장은 글자를 고치는 중에도 돼요
   if (editingId != null || typing || !$('#printModal').hidden || !$('#pdfModal').hidden || !$('#myModal').hidden) return;
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && k === 'y') { e.preventDefault(); redo(); return; }
@@ -2435,13 +2436,16 @@ function renderMy() {
       btn('지우기', () => { if (!confirm(`“${n}”을(를) 지울까요?`)) return; delete saved[n]; lsSet(LS.saved, saved); renderMy(); })));
   }
 }
-function loadDoc(obj) { setCurName(null); setNameHint(null); snapshot(); endEdit(true); doc = normalize(obj); ui.pageIdx = 0; ui.editMaster = false; selIds = []; selGuide = null; zoom = 1; renderAll(); save(); markBackup(); }
+function loadDoc(obj) { setCurName(null); setNameHint(null); setFileHandle(null); snapshot(); endEdit(true); doc = normalize(obj); ui.pageIdx = 0; ui.editMaster = false; selIds = []; selGuide = null; zoom = 1; renderAll(); save(); markBackup(); }
 $('#myBtn').onclick = openMy;
 $('#myClose').onclick = () => closeModal('#myModal');
 // 지금 노트의 이름: 한 번 이름을 정해 저장하면, 그 다음부터 “저장”은 묻지 않고 같은 이름에 덮어써요
+const FS_OK = typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function';
+let fileHandle = null; // 지금 노트가 저장되는 컴퓨터 파일
 let curName = lsGet('noteprint.curName', null), nameHint = lsGet('noteprint.nameHint', null); // nameHint: 파일에서 가져온 노트의 파일 이름(저장 창에 미리 적어 둬요)
 const setNameHint = n => { nameHint = n || null; lsSet('noteprint.nameHint', nameHint); };
-function setCurName(n) { curName = n || null; lsSet('noteprint.curName', curName); const sb = $('#saveBtn'); if (sb) sb.title = curName ? `“${curName}”에 저장 (Cmd+S)` : '내 노트에 이름을 정해 저장 (Cmd+S)'; }
+function setCurName(n) { curName = n || null; lsSet('noteprint.curName', curName); updSaveTitle(); }
+function updSaveTitle() { const sb = $('#saveBtn'); if (!sb) return; sb.title = !FS_OK ? '노트 파일을 다운로드 폴더에 저장 (Cmd+S)' : fileHandle ? `“${fileHandle.name}” 파일에 덮어써서 저장 (Cmd+S)` : '컴퓨터에 파일로 저장 — 처음엔 저장할 곳을 골라요 (Cmd+S)'; }
 function saveAs() { // 저장 창: 이름 적기 + 최근 저장한 노트 목록(눌러서 그 이름에 덮어쓰기)
   endEdit(true);
   const saved = getSaved(), names = Object.keys(saved).sort((a, b) => (saved[b].t || 0) - (saved[a].t || 0));
@@ -2474,20 +2478,58 @@ function saveNamed(name) {
   if (!lsSet(LS.saved, saved)) { toast('저장 공간이 부족해요. 파일로 내보내기를 써 주세요'); return; }
   setCurName(name); markBackup(); if (!$('#myModal').hidden) renderMy(); toast(`“${name}”에 저장했어요`);
 }
-function quickSave() { endEdit(true); if (curName && getSaved()[curName]) saveNamed(curName); else saveAs(); }
-$('#saveCur').onclick = quickSave;
+function quickSaveApp() { endEdit(true); if (curName && getSaved()[curName]) saveNamed(curName); else saveAs(); } // 앱 안 “내 노트”에 저장
+$('#saveCur').onclick = quickSaveApp;
 $('#saveAsBtn').onclick = saveAs;
-$('#saveBtn').onclick = quickSave;
-setCurName(curName);
 const allItems = d => [...d.masters.flatMap(m => m.items), ...d.pages.flatMap(p => p.items)];
 const blobToDataURL = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); });
-$('#exportBtn').onclick = async () => {
+async function noteFileBlob() { // 노트 파일(.json): 문서 + 안에 쓴 그림
   const images = {};
   for (const id of new Set([...allItems(doc).filter(i => i.type === 'image').map(i => i.src), ...[...doc.masters, ...doc.pages].filter(q => q.bg).map(q => q.bg.src)])) { const b = await idbGet(id).catch(() => null); if (b) images[id] = { type: b.type, data: await blobToDataURL(b) }; }
-  const blob = new Blob([JSON.stringify({ noteprint: 4, doc, images })], { type: 'application/json' });
-  const a = h('a', { href: URL.createObjectURL(blob), download: `노트인쇄-${doc.page.w}x${doc.page.h}.json` });
-  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); markBackup(); toast('파일로 내보냈어요');
-};
+  return new Blob([JSON.stringify({ noteprint: 4, doc, images })], { type: 'application/json' });
+}
+const noteBaseName = () => (fileHandle && fileHandle.name.replace(/\.json$/i, '')) || curName || nameHint || `노트인쇄-${doc.page.w}x${doc.page.h}`;
+async function downloadNote(name) {
+  const blob = await noteFileBlob(), a = h('a', { href: URL.createObjectURL(blob), download: `${name}.json` });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); markBackup();
+}
+$('#exportBtn').onclick = async () => { await downloadNote(`노트인쇄-${doc.page.w}x${doc.page.h}`); toast('파일로 내보냈어요'); };
+/* ---- 컴퓨터에 파일로 저장 (크롬·엣지): 처음 한 번은 저장할 곳을 고르고, 그다음부터는 같은 파일에 바로 덮어써요 ---- */
+// 사파리·아이패드처럼 이 기능이 없는 곳에서는 다운로드 폴더에 파일을 내려받아요
+const FS_KEY = '__noteFileHandle', FS_TYPES = [{ description: '노트 인쇄 파일', accept: { 'application/json': ['.json'] } }];
+let fileSaving = false;
+function setFileHandle(fh) { fileHandle = fh || null; if (FS_OK) idbPut(FS_KEY, fileHandle).catch(() => {}); updSaveTitle(); }
+if (FS_OK) idbGet(FS_KEY).then(fh => { if (fh && fh.kind === 'file' && !fileHandle) { fileHandle = fh; updSaveTitle(); } }).catch(() => {});
+async function writeNoteTo(fh) {
+  const o = { mode: 'readwrite' };
+  if ((await fh.queryPermission(o)) !== 'granted' && (await fh.requestPermission(o)) !== 'granted') throw new Error('permission');
+  const blob = await noteFileBlob(), w = await fh.createWritable(); await w.write(blob); await w.close();
+  setFileHandle(fh); markBackup(); writeNow(); toast(`“${fh.name}” 파일에 저장했어요`);
+}
+async function fileSaveAs() {
+  endEdit(true);
+  if (!FS_OK) { await downloadNote(noteBaseName()); toast('다운로드 폴더에 파일로 저장했어요'); return; }
+  let fh; try { fh = await window.showSaveFilePicker({ suggestedName: noteBaseName() + '.json', types: FS_TYPES, id: 'noteprint' }); } catch (e) { return; } // 저장 창에서 취소
+  if (fileSaving) return; fileSaving = true;
+  try { await writeNoteTo(fh); } catch (e) { toast('파일에 저장하지 못했어요'); } finally { fileSaving = false; }
+}
+async function quickSave() {
+  endEdit(true);
+  if (!FS_OK || !fileHandle) return fileSaveAs();
+  if (fileSaving) return; fileSaving = true;
+  let ok = true; try { await writeNoteTo(fileHandle); } catch (e) { ok = false; } finally { fileSaving = false; }
+  if (!ok) { toast('그 파일에 쓸 수 없어서 저장할 곳을 다시 골라요'); fileSaveAs(); } // 권한을 거절했거나 파일이 옮겨졌을 때
+}
+async function fileOpen() {
+  endEdit(true);
+  if (!FS_OK) { $('#importFile').click(); return; }
+  let fh; try { [fh] = await window.showOpenFilePicker({ types: FS_TYPES, id: 'noteprint' }); } catch (e) { return; }
+  try { loadDoc(await readNoteFile(await fh.getFile())); setFileHandle(fh); closeModal('#myModal'); toast(`“${fh.name}”을(를) 열었어요`); } catch (e) { toast('이 파일은 읽을 수 없어요'); }
+}
+$('#saveBtn').onclick = quickSave;
+$('#fileOpenBtn').onclick = fileOpen;
+$('#fileSaveAsBtn').onclick = fileSaveAs;
+setCurName(curName);
 async function readNoteFile(f) { // 노트 파일(.json)을 읽어 문서를 돌려줘요. 안에 든 그림은 이 기기에 저장해요
   const j = JSON.parse(await f.text());
   if (j && j.noteprint && j.doc) { for (const [id, v] of Object.entries(j.images || {})) { const blob = await (await fetch(v.data)).blob(); await idbPut(id, blob); imgUrls.delete(id); } return j.doc; }
