@@ -2279,7 +2279,7 @@ function planSheets(L) { // [{ side: '앞'|'뒤'|'', cells: [{ page(-1=빈 뒷�
   }
   return sheets;
 }
-function cutLinesSVG(L, cells) { // 바깥 가장자리 연장선 + 가운데 90도 마감선 + 내부 교차점 작은 십자(+) (노트 내부 관통 점선 없음)
+function cutLinesSVG(L, cells, sheetNo) { // 바깥 가장자리 연장선 + 가운데 90도 마감선 + 진짜 내부 교차점에만 작은 십자(+) + 여백 큰 인쇄 번호
   const svg = svgEl('svg', { viewBox: `0 0 ${L.SW} ${L.SH}`, preserveAspectRatio: 'none', class: 'marks' });
   const { w, h: ph } = doc.page, g = HOME_GAP, tick = 3.5, cross = 2.0;
   const lines = (starts, size) => {
@@ -2312,7 +2312,7 @@ function cutLinesSVG(L, cells) { // 바깥 가장자리 연장선 + 가운데 90
     d += `M${minX} ${r2(y - tick)}V${r2(y + tick)}`;
     d += `M${maxX} ${r2(y - tick)}V${r2(y + tick)}`;
   }
-  // 3) 내부 교차점 작은 십자(+) — M5(2x2)일 때는 정 한가운데 1곳
+  // 3) 진짜 내부 교차점에만 작은 십자(+) (A6 2x1 등 1행/1열 배치에는 십자 없음)
   for (let i = 1; i < xs.length - 1; i++) {
     for (let j = 1; j < ys.length - 1; j++) {
       const x = xs[i], y = ys[j];
@@ -2320,22 +2320,15 @@ function cutLinesSVG(L, cells) { // 바깥 가장자리 연장선 + 가운데 90
       d += `M${x} ${r2(y - tick)}V${r2(y + tick)}`;
     }
   }
-  // A6(2x1 등 1열/1행)처럼 내부 교차점이 없을 때도 가운데 분할선 정중앙에 십자(+) 추가
-  if (xs.length > 2 && ys.length === 2) {
-    const midY = r2((minY + maxY) / 2);
-    for (let i = 1; i < xs.length - 1; i++) {
-      const x = xs[i];
-      d += `M${r2(x - tick)} ${midY}H${r2(x + tick)}M${x} ${r2(midY - tick)}V${r2(midY + tick)}`;
-    }
-  }
-  if (ys.length > 2 && xs.length === 2) {
-    const midX = r2((minX + maxX) / 2);
-    for (let j = 1; j < ys.length - 1; j++) {
-      const y = ys[j];
-      d += `M${r2(midX - tick)} ${y}H${r2(midX + tick)}M${midX} ${r2(y - tick)}V${r2(y + tick)}`;
-    }
-  }
   svg.append(svgEl('path', { d, stroke: '#555', 'stroke-width': 0.18, fill: 'none' }));
+  // 4) 잘라서 버려지는 우측 상단 여백에 약 2x2cm 크기 인쇄 번호 표시
+  if (sheetNo != null && (L.SW - maxX >= 14 || minY >= 18)) {
+    const nx = L.SW - maxX >= 16 ? r2((maxX + L.SW) / 2) : r2(L.SW - 12);
+    const ny = minY >= 20 ? r2(minY - 6) : 22;
+    const tx = svgEl('text', { x: nx, y: ny, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 800, fill: '#d0ccc4' });
+    tx.textContent = String(sheetNo);
+    svg.append(tx);
+  }
   return svg;
 }
 function renderSheets(full) {
@@ -2358,7 +2351,7 @@ function renderSheets(full) {
       const pg = h('div', { class: 'pg', style: `left:${U(cell.x)};top:${U(cell.y)};width:${U(doc.page.w)};height:${U(doc.page.h)}` }, buildPageDOM(pgObj, (page >= 0 ? page : blankOf + 1) + 1, { grid: po.bg, side: bside }));
       sheet.append(pg);
     }
-    if (po.mode === 'sheet') sheet.append(cutLinesSVG(L, sheetCells.map(c => c.cell)));
+    if (po.mode === 'sheet') sheet.append(cutLinesSVG(L, sheetCells.map(c => c.cell), si + 1));
     host.append(sheet);
   });
   const info = $('#layoutInfo'), tip = $('#printTip'), nsel = po.what === 'current' ? 1 : doc.pages.length, dup = duplexOn();
