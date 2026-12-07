@@ -2279,18 +2279,63 @@ function planSheets(L) { // [{ side: '앞'|'뒤'|'', cells: [{ page(-1=빈 뒷�
   }
   return sheets;
 }
-function cutLinesSVG(L, cells) { // 재단기용 점선: 노트와 노트 사이 틈의 한가운데에 한 줄, 바깥 가장자리는 노트 테두리에 한 줄
+function cutLinesSVG(L, cells) { // 바깥 가장자리 연장선 + 가운데 90도 마감선 + 내부 교차점 작은 십자(+) (노트 내부 관통 점선 없음)
   const svg = svgEl('svg', { viewBox: `0 0 ${L.SW} ${L.SH}`, preserveAspectRatio: 'none', class: 'marks' });
-  const { w, h: ph } = doc.page, e = 3, g = HOME_GAP;
-  const lines = (starts, size) => { // 틈 한가운데, 바깥은 노트에서 틈의 절반만큼 밖
+  const { w, h: ph } = doc.page, g = HOME_GAP, tick = 3.5, cross = 2.0;
+  const lines = (starts, size) => {
     const a = [...new Set(starts.map(r2))].sort((p, q) => p - q), out = new Set();
     for (const s0 of a) { out.add(r2(s0 + size + g / 2)); out.add(r2(s0 - g / 2)); }
-    return [...out];
+    return [...out].sort((p, q) => p - q);
   };
+  const xs = lines(cells.map(c => c.x), w);
+  const ys = lines(cells.map(c => c.y), ph);
+  if (!xs.length || !ys.length) return svg;
+  const minX = xs[0], maxX = xs[xs.length - 1], minY = ys[0], maxY = ys[ys.length - 1];
   let d = '';
-  for (const x of lines(cells.map(c => c.x), w)) d += `M${x} ${e}V${r2(L.SH - e)}`;
-  for (const y of lines(cells.map(c => c.y), ph)) d += `M${e} ${y}H${r2(L.SW - e)}`;
-  svg.append(svgEl('path', { d, stroke: '#000', 'stroke-width': 0.12, 'stroke-dasharray': '1.6 1.2', fill: 'none' }));
+  // 1) 바깥 여백 기준선: 종이 가장자리(0 ~ L.SW / L.SH)에서 안쪽 교차(+2mm)까지 연장
+  for (const x of xs) {
+    d += `M${x} 0V${r2(minY + cross)}`;
+    d += `M${x} ${r2(maxY - cross)}V${r2(L.SH)}`;
+  }
+  for (const y of ys) {
+    d += `M0 ${y}H${r2(minX + cross)}`;
+    d += `M${r2(maxX - cross)} ${y}H${r2(L.SW)}`;
+  }
+  // 2) 가운데 경계 끝점 90도 마감선
+  for (let i = 1; i < xs.length - 1; i++) {
+    const x = xs[i];
+    d += `M${r2(x - tick)} ${minY}H${r2(x + tick)}`;
+    d += `M${r2(x - tick)} ${maxY}H${r2(x + tick)}`;
+  }
+  for (let j = 1; j < ys.length - 1; j++) {
+    const y = ys[j];
+    d += `M${minX} ${r2(y - tick)}V${r2(y + tick)}`;
+    d += `M${maxX} ${r2(y - tick)}V${r2(y + tick)}`;
+  }
+  // 3) 내부 교차점 작은 십자(+) — M5(2x2)일 때는 정 한가운데 1곳
+  for (let i = 1; i < xs.length - 1; i++) {
+    for (let j = 1; j < ys.length - 1; j++) {
+      const x = xs[i], y = ys[j];
+      d += `M${r2(x - tick)} ${y}H${r2(x + tick)}`;
+      d += `M${x} ${r2(y - tick)}V${r2(y + tick)}`;
+    }
+  }
+  // A6(2x1 등 1열/1행)처럼 내부 교차점이 없을 때도 가운데 분할선 정중앙에 십자(+) 추가
+  if (xs.length > 2 && ys.length === 2) {
+    const midY = r2((minY + maxY) / 2);
+    for (let i = 1; i < xs.length - 1; i++) {
+      const x = xs[i];
+      d += `M${r2(x - tick)} ${midY}H${r2(x + tick)}M${x} ${r2(midY - tick)}V${r2(midY + tick)}`;
+    }
+  }
+  if (ys.length > 2 && xs.length === 2) {
+    const midX = r2((minX + maxX) / 2);
+    for (let j = 1; j < ys.length - 1; j++) {
+      const y = ys[j];
+      d += `M${r2(midX - tick)} ${y}H${r2(midX + tick)}M${midX} ${r2(y - tick)}V${r2(y + tick)}`;
+    }
+  }
+  svg.append(svgEl('path', { d, stroke: '#555', 'stroke-width': 0.18, fill: 'none' }));
   return svg;
 }
 function renderSheets(full) {
@@ -2343,7 +2388,7 @@ function renderPrintOpts() {
     b.append(row('방향', h('select', { onchange: e => { po.orient = e.target.value; upd(); } }, [['auto', '자동 (많이 들어가는 쪽)'], ['portrait', '세로'], ['landscape', '가로']].map(([v, l]) => h('option', { value: v, selected: po.orient === v }, l)))));
     b.append(row('바깥 여백', stepper(po.margin, { min: 0, max: 30, step: 1 }, v => { po.margin = v; upd(); }), h('span', { class: 'unit' }, 'mm (프린터는 가장자리 3~5mm를 못 찍어요)')));
     b.append(row('한 면에', stepper(po.count, { min: 0, max: 99, step: 1 }, v => { po.count = Math.round(v); upd(); }), h('span', { class: 'unit' }, po.count ? '개만' : '(0 = 가득)')));
-    b.append(h('p', { class: 'hint' }, `자르는 선: 노트는 설정한 크기(${doc.page.w}×${doc.page.h}mm) 그대로 찍고, 노트 사이를 ${HOME_GAP}mm 띄워 그 한가운데(노트 밖)에 점선을 한 줄만 그어요. 선을 따라 한 번씩만 자르면 돼요.`));
+    b.append(h('p', { class: 'hint' }, `자르는 선: 노트는 설정한 크기(${doc.page.w}×${doc.page.h}mm) 그대로 찍고, 종이 가장자리까지 이어지는 바깥 기준선·가운데 90도 마감선·정중앙 십자(+) 가이드를 그어요.`));
   }
   b.append(h('div', { class: 'checks' }, h('label', {}, h('input', { type: 'checkbox', checked: po.bg, onchange: e => { po.bg = e.target.checked; upd(); } }), '바탕 모눈도 함께 찍기')));
 }
